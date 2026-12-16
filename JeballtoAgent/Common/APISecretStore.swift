@@ -36,7 +36,7 @@ struct KeychainSecretStoreBackend: SecretStoreBackend {
 
   init(
     target: KeychainStorageTarget? = nil,
-    accessibility: KeychainSecretAccessibility = .whenUnlockedThisDeviceOnly
+    accessibility: KeychainSecretAccessibility = .afterFirstUnlockThisDeviceOnly
   ) {
     let currentAccessGroup = Self.currentDataProtectionAccessGroup()
     #if DEBUG
@@ -57,29 +57,53 @@ struct KeychainSecretStoreBackend: SecretStoreBackend {
   }
 
   func load(service: String, account: String) throws -> Data? {
-    var query = baseQuery(service: service, account: account)
+    let searchQuery = try baseQuery(service: service, account: account)
+    var query = searchQuery
     query[kSecReturnData] = true
     query[kSecMatchLimit] = kSecMatchLimitOne
+    if target == .dataProtection {
+      query[kSecReturnAttributes] = true
+    }
 
     var result: CFTypeRef?
     let status = SecItemCopyMatching(query as CFDictionary, &result)
     switch status {
     case errSecSuccess:
+      if target == .dataProtection {
+        guard let item = result as? [CFString: Any] else {
+          throw KeychainSecretStoreError.invalidResult
+        }
+        return try Self.readProtectedItem(item, accessibility: accessibility) {
+          try update(searchQuery, attributes: $0)
+        }
+      }
       guard let data = result as? Data else { throw KeychainSecretStoreError.invalidResult }
       return data
     case errSecItemNotFound:
       return nil
-    case errSecInteractionNotAllowed:
-      throw KeychainSecretStoreError.interactionNotAllowed
-    case errSecMissingEntitlement:
-      throw KeychainSecretStoreError.missingEntitlement
     default:
-      throw KeychainSecretStoreError.unexpectedStatus(status)
+      throw KeychainSecretStoreError(status)
     }
   }
 
+  static func readProtectedItem(
+    _ item: [CFString: Any],
+    accessibility: KeychainSecretAccessibility,
+    updateAttributes: ([CFString: Any]) throws -> Void
+  ) throws -> Data {
+    guard let data = item[kSecValueData] as? Data,
+          let storedAccessibility = item[kSecAttrAccessible] as? String else
+    {
+      throw KeychainSecretStoreError.invalidResult
+    }
+    if storedAccessibility != accessibility.securityValue as String {
+      try updateAttributes([kSecAttrAccessible: accessibility.securityValue])
+    }
+    return data
+  }
+
   func save(_ data: Data, service: String, account: String) throws {
-    let searchQuery = baseQuery(service: service, account: account)
+    let searchQuery = try baseQuery(service: service, account: account)
     var addQuery = searchQuery
     addQuery[kSecValueData] = data
     if target == .dataProtection {
@@ -95,75 +119,57 @@ struct KeychainSecretStoreBackend: SecretStoreBackend {
       if target == .dataProtection {
         updateAttributes[kSecAttrAccessible] = accessibility.securityValue
       }
-      let updateStatus = SecItemUpdate(
-        searchQuery as CFDictionary,
-        updateAttributes as CFDictionary
-      )
-      switch updateStatus {
-      case errSecSuccess:
-        return
-      case errSecItemNotFound:
-        throw KeychainSecretStoreError.itemDisappearedDuringUpdate
-      case errSecInteractionNotAllowed:
-        throw KeychainSecretStoreError.interactionNotAllowed
-      case errSecMissingEntitlement:
-        throw KeychainSecretStoreError.missingEntitlement
-      default:
-        throw KeychainSecretStoreError.unexpectedStatus(updateStatus)
-      }
-    case errSecInteractionNotAllowed:
-      throw KeychainSecretStoreError.interactionNotAllowed
-    case errSecMissingEntitlement:
-      throw KeychainSecretStoreError.missingEntitlement
+      try update(searchQuery, attributes: updateAttributes)
     default:
-      throw KeychainSecretStoreError.unexpectedStatus(status)
+      throw KeychainSecretStoreError(status)
     }
   }
 
   func delete(service: String, account: String) throws {
-    let status = SecItemDelete(baseQuery(service: service, account: account) as CFDictionary)
-    switch status {
-    case errSecSuccess, errSecItemNotFound:
-      return
-    case errSecInteractionNotAllowed:
-      throw KeychainSecretStoreError.interactionNotAllowed
-    case errSecMissingEntitlement:
-      throw KeychainSecretStoreError.missingEntitlement
-    default:
-      throw KeychainSecretStoreError.unexpectedStatus(status)
-    }
+    try delete(baseQuery(service: service, account: account))
   }
 
   func deleteAll(service: String) throws {
-    let status = SecItemDelete(serviceQuery(service: service) as CFDictionary)
+    try delete(serviceQuery(service: service))
+  }
+
+  private func update(_ query: [CFString: Any], attributes: [CFString: Any]) throws {
+    let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
     switch status {
-    case errSecSuccess, errSecItemNotFound:
+    case errSecSuccess:
       return
-    case errSecInteractionNotAllowed:
-      throw KeychainSecretStoreError.interactionNotAllowed
-    case errSecMissingEntitlement:
-      throw KeychainSecretStoreError.missingEntitlement
+    case errSecItemNotFound:
+      throw KeychainSecretStoreError.itemDisappearedDuringUpdate
     default:
-      throw KeychainSecretStoreError.unexpectedStatus(status)
+      throw KeychainSecretStoreError(status)
     }
   }
 
-  private func baseQuery(service: String, account: String) -> [CFString: Any] {
-    var query = serviceQuery(service: service)
+  private func delete(_ query: [CFString: Any]) throws {
+    let status = SecItemDelete(query as CFDictionary)
+    switch status {
+    case errSecSuccess, errSecItemNotFound:
+      return
+    default:
+      throw KeychainSecretStoreError(status)
+    }
+  }
+
+  private func baseQuery(service: String, account: String) throws -> [CFString: Any] {
+    var query = try serviceQuery(service: service)
     query[kSecAttrAccount] = account
     return query
   }
 
-  private func serviceQuery(service: String) -> [CFString: Any] {
+  private func serviceQuery(service: String) throws -> [CFString: Any] {
     var query: [CFString: Any] = [
       kSecClass: kSecClassGenericPassword,
       kSecAttrService: service,
     ]
     if target == .dataProtection {
+      guard let accessGroup else { throw KeychainSecretStoreError.missingEntitlement }
       query[kSecUseDataProtectionKeychain] = true
-      if let accessGroup {
-        query[kSecAttrAccessGroup] = accessGroup
-      }
+      query[kSecAttrAccessGroup] = accessGroup
     }
     return query
   }
@@ -197,20 +203,46 @@ struct KeychainSecretStoreBackend: SecretStoreBackend {
 enum KeychainSecretStoreError: Error, LocalizedError {
   case invalidResult
   case interactionNotAllowed
+  case unavailable
   case itemDisappearedDuringUpdate
   case missingEntitlement
   case unexpectedStatus(OSStatus)
 
+  init(_ status: OSStatus) {
+    switch status {
+    case errSecInteractionNotAllowed:
+      self = .interactionNotAllowed
+    case errSecNotAvailable:
+      self = .unavailable
+    case errSecMissingEntitlement:
+      self = .missingEntitlement
+    default:
+      self = .unexpectedStatus(status)
+    }
+  }
+
+  var isTemporarilyUnavailable: Bool {
+    switch self {
+    case .interactionNotAllowed, .unavailable:
+      true
+    default:
+      false
+    }
+  }
+
   var errorDescription: String? {
     switch self {
     case .invalidResult:
-      return "Keychain returned success without secret data"
+      return "Keychain returned an incomplete secret item"
     case .interactionNotAllowed:
       return "Keychain is locked or interaction is not currently allowed"
+    case .unavailable:
+      return "Keychain is not available in the current macOS login session"
     case .itemDisappearedDuringUpdate:
       return "Keychain item disappeared while it was being updated"
     case .missingEntitlement:
-      return "Data protection Keychain requires a provisioning-profile-backed application identifier and access group"
+      return "Data protection Keychain requires a provisioning-profile-backed " +
+        "application identifier and access group"
     case .unexpectedStatus(let status):
       let message = SecCopyErrorMessageString(status, nil) as String? ?? "Unknown Keychain error"
       return "Keychain operation failed with status \(status): \(message)"
@@ -227,6 +259,30 @@ actor APISecretStore {
 
   init(backend: any SecretStoreBackend = KeychainSecretStoreBackend()) {
     self.backend = backend
+  }
+
+  @MainActor
+  static func resolveStartupToken(
+    resolve: () async throws -> String,
+    onWait: (KeychainSecretStoreError) -> Void,
+    delay: () async throws -> Void = { try await Task.sleep(for: .seconds(5)) }
+  ) async throws -> String {
+    var waiting = false
+    while true {
+      try Task.checkCancellation()
+      do {
+        let token = try await resolve()
+        try Task.checkCancellation()
+        return token
+      } catch let error as KeychainSecretStoreError where error.isTemporarilyUnavailable {
+        try Task.checkCancellation()
+        if !waiting {
+          waiting = true
+          onWait(error)
+        }
+        try await delay()
+      }
+    }
   }
 
   /// Returns the existing token or atomically stores the configuration candidate on first use.
