@@ -187,6 +187,7 @@ Jeballtofiles: `jeballtofileStarted`, `jeballtofileStepStarted`, `jeballtofileSt
 
 | Contract | Version | Selector |
 |---|---:|---|
+| Agent configuration file | v1 | top-level `version` in `config.json` |
 | VM database | v2 | top-level `version` in `vms.json` |
 | Local image index | v2 | top-level `version` in `images.json` |
 | Jeballto VM Bundle Format | v1 | required `formatVersion` in the OCI config blob and local image record |
@@ -194,6 +195,11 @@ Jeballtofiles: `jeballtofileStarted`, `jeballtofileStepStarted`, `jeballtofileSt
 The version is read before the payload is decoded, so an incompatible file reports a version mismatch instead of an
 incidental missing-field error. Pre-1.0 data is not migrated, and neither the incompatible file nor its `.bak`
 backup is rewritten.
+
+Startup checks for Beta 1 config and version-1 VM and image stores before saving config, resolving Keychain
+credentials, or running store recovery. These checks cover both primary stores and their `.bak` files. Startup
+stops if it cannot determine the version of an existing store file. An unversioned config with `api.token` or
+`api.enableHTTPS` is Beta 1 data.
 
 ### OCI images
 

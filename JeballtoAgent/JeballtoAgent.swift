@@ -64,6 +64,10 @@ import Sparkle
       defer { startupTask = nil }
       do {
         singleInstanceLock = try SingleInstanceLock()
+        let startupConfig = try await Task.detached(priority: .utility) {
+          try Config.loadForStartup()
+        }.value
+        try Task.checkCancellation()
         let imageWorkSessionLock = try ImageWorkSessionLock(sessionURL: JeballtoCachePaths.imageWorkSession)
         self.imageWorkSessionLock = imageWorkSessionLock
         let imageWorkRoot = JeballtoCachePaths.imageWork
@@ -75,7 +79,8 @@ import Sparkle
             exclusiveProcessOwnershipConfirmed: true
           )
         }.value
-        try await activateConfiguration()
+        try await activateConfiguration(startupConfig)
+        try Task.checkCancellation()
         try await initializeComponents()
 
         guard let vmManager, let apiServer else {
@@ -117,6 +122,9 @@ import Sparkle
 
       } catch where Task.isCancelled {
         return
+      } catch let error as Beta1DataError {
+        showBeta1DataAlert(error)
+        exit(1)
       } catch {
         logError("Failed to start agent: \(error.localizedDescription)", category: "Main")
         exit(1)
@@ -184,11 +192,7 @@ import Sparkle
 
   // MARK: - Initialization
 
-  private func activateConfiguration() async throws {
-    logInfo("Loading configuration...", category: "Main")
-    let startupConfig = try await Task.detached(priority: .utility) {
-      try Config.load()
-    }.value
+  private func activateConfiguration(_ startupConfig: Config) async throws {
     let token = try await APISecretStore.resolveStartupToken(
       resolve: { try await APISecretStore.shared.resolveToken(configurationCandidate: startupConfig.api.token) },
       onWait: { error in
@@ -198,13 +202,24 @@ import Sparkle
     )
     try Task.checkCancellation()
     statusBarManager?.showStartupStatus("Starting...")
-    var loadedConfig = startupConfig
-    loadedConfig.api.token = token
-    try await Task.detached(priority: .utility) { try loadedConfig.save() }.value
+    let loadedConfig = try await Task.detached(priority: .utility) {
+      try Config.saveForStartup(token: token)
+    }.value
     Logger.shared.configure(with: loadedConfig.logging)
     config = loadedConfig
 
     logInfo("Configuration loaded successfully", category: "Main")
+  }
+
+  private func showBeta1DataAlert(_ error: Beta1DataError) {
+    logError(error.localizedDescription, category: "Main")
+    let alert = NSAlert()
+    alert.alertStyle = .warning
+    alert.messageText = "Incompatible Jeballto data"
+    alert.informativeText = "Beta 1 data was found at \(error.path)."
+    alert.addButton(withTitle: "Quit")
+    NSApp.activate()
+    alert.runModal()
   }
 
   private func initializeComponents() async throws {

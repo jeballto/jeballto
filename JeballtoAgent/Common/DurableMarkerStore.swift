@@ -148,7 +148,7 @@ enum DurableMarkerStore {
     guard maximumSize >= 0 else {
       throw DurableMarkerStoreError.invalidMaximumSize(maximumSize)
     }
-    let descriptor = path.withCString { Darwin.open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC) }
+    let descriptor = path.withCString { Darwin.open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK) }
     guard descriptor >= 0 else {
       let code = errno
       if code == ENOENT { return nil }
