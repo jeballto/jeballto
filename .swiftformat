@@ -21,6 +21,7 @@
 --header strip
 --importgrouping testable-bottom
 --commas always
+--trailing-commas never
 --trimwhitespace always
 --semicolons inline
 --elseposition same-line

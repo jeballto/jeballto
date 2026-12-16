@@ -4,7 +4,7 @@ set -euo pipefail
 # Installs the zstd binary for macOS arm64 into Resources/.
 # Usage: ./scripts/download-zstd.sh [version]
 
-ZSTD_VERSION="${1:-1.5.7}"
+ZSTD_VERSION="${1:-1.6.0}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUTPUT_DIR="${ROOT_DIR}/Resources"
 OUTPUT_PATH="${OUTPUT_DIR}/zstd"

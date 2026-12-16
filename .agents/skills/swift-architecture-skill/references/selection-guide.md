@@ -15,7 +15,7 @@ Use this reference when the user asks for an architecture recommendation.
 | UIKit fit | Good | Good | Good | Good | Excellent | Good | Excellent | Excellent |
 | Team learning curve | Low | Medium | High | Medium | Medium–High | Medium | Low | Low |
 | Async/effect orchestration | Manual | Structured | Built-in | Manual | Manual | Operator-driven | Manual | N/A |
-| Framework dependency | None | None | swift-composable-architecture | None | None | Combine or RxSwift | None | None |
+| Framework dependency | None | None | swift-composable-architecture | None | None | Combine or RxSwift; optional test scheduler | None | None |
 
 ## UI Stack Nuance by Architecture
 
@@ -32,7 +32,7 @@ Use this reference when the user asks for an architecture recommendation.
 
 ```text
 1. Is the feature stream-heavy (search, live feeds, real-time updates)?
-   YES -> Consider Reactive (references/reactive.md). If strict reducer/state-machine flow is also required, continue to step 2 and likely combine patterns.
+   YES -> Mark Reactive (references/reactive.md) as a stream concern. Continue to choose the owning presentation/layering pattern below unless the task is only about stream composition.
    NO  -> Continue
 
 2. Is strict unidirectional data flow and state-machine modeling required?
@@ -50,7 +50,7 @@ Use this reference when the user asks for an architecture recommendation.
    NO  -> Continue
 
 5. Is the primary goal decoupling navigation from screens (deep linking, reusable flows)?
-   YES -> Coordinator (references/coordinator.md) — pair with a presentation pattern below
+   YES -> Mark Coordinator (references/coordinator.md) as the flow concern. If screens also need state/presentation guidance, pair it with MVVM, MVP, TCA, or MVI below.
    NO  -> Continue
 
 6. Is UIKit the primary stack and a fully passive View with zero logic desired?
@@ -99,23 +99,6 @@ Use these request signals:
 - multiple screens need to be reused across different flows
 - view controllers or ViewModels currently contain push/present calls
 
-## Validating User-Requested Architectures
-
-When the user pre-selects an architecture, validate it before finalizing:
-
-1. Check fit across:
-   - UI stack (SwiftUI/UIKit/mixed)
-   - feature complexity and state model needs
-   - effect orchestration requirements
-   - team familiarity and dependency tolerance
-   - alignment with existing codebase conventions
-2. Decide whether the request is a `fit` or a `mismatch`.
-3. Respond based on the result:
-   - `fit`: proceed with requested architecture
-   - `mismatch`: recommend closest-fit alternative and explain why
-
-If the user insists on a mismatched choice, proceed with the requested architecture but include a risk-mitigation plan.
-
 ## Combining Architectures
 
 Some projects use multiple patterns. Common valid combinations:
@@ -128,14 +111,33 @@ Some projects use multiple patterns. Common valid combinations:
 - **MVP + Coordinator**: MVP for presentation logic, Coordinator for navigation and routing
 - **Clean Architecture + MVP**: Clean layers for domain/data, MVP for presentation
 
-When combining, clarify which pattern governs which layer and keep boundaries consistent.
+Combination selection rules:
+- Choose one **primary** pattern for the user's main boundary: feature state/presentation, domain layering, or navigation flow.
+- Choose a **secondary** pattern only for a distinct concern such as navigation (`Coordinator`) or streams (`Reactive`).
+- Coordinator is usually secondary unless the main problem is flow ownership, deep linking, or reusable navigation.
+- Reactive is usually secondary when streams live inside MVVM, MVP, VIPER, MVI, or TCA presentation boundaries.
+- Clean Architecture is usually primary for app/module layering, with MVVM, MVP, or TCA as the presentation pattern.
+- Read both playbooks when recommending a combination, then explicitly say which files/modules each pattern owns.
+- Do not recommend multiple full presentation patterns for the same feature boundary unless the task is a migration between them.
 
-## Recommendation Format
+## Disqualifier Checklist
 
-When recommending:
+Before finalizing a recommendation, quickly disqualify poor fits:
 
-1. Name one pattern and provide a fit result (`fit` or `mismatch`).
-2. Give 1-2 concise reasons grounded in user constraints.
-3. Cite the reference file.
-4. If `mismatch`, include the closest-fit alternative and one trade-off.
-5. Apply the selected playbook to the user’s feature.
+- **Disqualify MVVM** when strict replayable state-machine behavior is required across many async branches.
+- **Disqualify MVI/TCA** when feature complexity is low and delivery speed outweighs reducer/store ceremony.
+- **Disqualify Clean Architecture** when the feature is small and stable boundaries/infrastructure replacement are not meaningful goals.
+- **Disqualify VIPER** when module size/team scale does not justify role-heavy setup.
+- **Disqualify Reactive-first** when behavior is mostly request/response with little stream composition.
+- **Disqualify MVP** when SwiftUI-first binding ergonomics are a higher priority than passive-view command dispatch.
+- **Disqualify Coordinator as primary** when the main problem is state/business orchestration rather than flow control.
+
+## Migration Trigger Thresholds
+
+Use these signals to recommend evolving architecture:
+
+- MVVM -> MVI/TCA: repeated stale-response bugs, effect orchestration branching growth, or hard-to-reason state transitions.
+- MVVM/MVP -> Coordinator: repeated duplicated routing logic across screens or deep-link expansion.
+- MVP/MVVM -> VIPER: modules repeatedly blur responsibilities and team ownership boundaries.
+- Presentation-only pattern -> Clean Architecture: repeated coupling to infrastructure blocks testing/replacement.
+- Async-first -> Reactive-first: event pipelines (search/live feed/real-time updates) dominate feature complexity.

@@ -5,7 +5,7 @@
 
 set -euo pipefail
 
-ORAS_VERSION="${1:-1.3.2}"
+ORAS_VERSION="${1:-1.5.0}"
 PLATFORM="darwin"
 ARCH="arm64"
 TARBALL="oras_${ORAS_VERSION}_${PLATFORM}_${ARCH}.tar.gz"
