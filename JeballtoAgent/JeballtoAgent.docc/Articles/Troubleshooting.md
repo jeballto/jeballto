@@ -277,7 +277,7 @@ An ad hoc Debug build without an application Keychain access group uses the logi
 `security find-generic-password -s com.jeballto.vmagent.api -a bearer-token -w` also works. Do not rely on that
 command for a signed Release because it uses the data protection Keychain.
 
-If startup reports Keychain status `-34018`, inspect the entitlements of the built app. Signed distributions
+If startup reports a missing Keychain entitlement, inspect the entitlements of the built app. Signed distributions
 need a provisioning-profile-backed `com.apple.application-identifier` to access the data protection Keychain.
 The built app must also contain `keychain-access-groups` with the same expanded identifier. Unsigned development
 builds automatically use the login Keychain instead.
