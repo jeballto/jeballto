@@ -19,6 +19,7 @@ import Sparkle
   private var updaterManager: UpdaterManager?
   private var singleInstanceLock: SingleInstanceLock?
   private var imageWorkSessionLock: ImageWorkSessionLock?
+  private var startupTask: Task<Void, Never>?
 
   /// Termination signal handlers (both must be retained to stay active)
   private var sigTermSource: DispatchSourceSignal?
@@ -59,7 +60,8 @@ import Sparkle
     sbm.setup(updaterManager: updaterManager)
     statusBarManager = sbm
 
-    Task<Void, Never> {
+    startupTask = Task<Void, Never> {
+      defer { startupTask = nil }
       do {
         singleInstanceLock = try SingleInstanceLock()
         let imageWorkSessionLock = try ImageWorkSessionLock(sessionURL: JeballtoCachePaths.imageWorkSession)
@@ -73,7 +75,7 @@ import Sparkle
             exclusiveProcessOwnershipConfirmed: true
           )
         }.value
-        try await loadConfiguration()
+        try await activateConfiguration()
         try await initializeComponents()
 
         guard let vmManager, let apiServer else {
@@ -82,12 +84,15 @@ import Sparkle
 
         await LocalNetworkPermission.trigger()
 
+        try Task.checkCancellation()
         try await vmManager.loadPersistedVMs()
+        try Task.checkCancellation()
         // Listener readiness is a blocking Network-framework bridge. Keep it off MainActor so
         // AppKit can finish launching and the menu-bar status remains responsive.
         try await Task.detached(priority: .userInitiated) {
           try apiServer.start()
         }.value
+        try Task.checkCancellation()
 
         setupSignalHandlers()
 
@@ -98,6 +103,7 @@ import Sparkle
           logInfo("Press Ctrl+C to stop", category: "Main")
 
           let totalVMs = try await vmManager.vmCount()
+          try Task.checkCancellation()
           await MainActor.run {
             statusBarManager?.configure(
               token: config.api.token,
@@ -109,8 +115,10 @@ import Sparkle
           }
         }
 
+      } catch where Task.isCancelled {
+        return
       } catch {
-        logError("Failed to start agent: \(error)", category: "Main")
+        logError("Failed to start agent: \(error.localizedDescription)", category: "Main")
         exit(1)
       }
     }
@@ -129,10 +137,11 @@ import Sparkle
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     guard isTerminationInProgress == false else { return .terminateLater }
     isTerminationInProgress = true
+    let startup = startupTask
     logInfo("=== Jeballto VM Agent Shutting Down ===", category: "Main")
 
     Task<Void, Never> {
-      let cleanupTask = Task<Void, Never> { [apiServer, vmManager, portForwardingManager] in
+      let cleanupTask = Self.startShutdownCleanup(afterCancelling: startup) { [self] in
         await apiServer?.stop()
         logInfo("API server stopped", category: "Main")
 
@@ -161,21 +170,37 @@ import Sparkle
     return .terminateLater
   }
 
+  static func startShutdownCleanup(
+    afterCancelling startup: Task<Void, Never>?,
+    cleanup: @escaping @MainActor () async -> Void
+  ) -> Task<Void, Never> {
+    startup?.cancel()
+    return Task {
+      await startup?.value
+      guard !Task.isCancelled else { return }
+      await cleanup()
+    }
+  }
+
   // MARK: - Initialization
 
-  private func loadConfiguration() async throws {
+  private func activateConfiguration() async throws {
     logInfo("Loading configuration...", category: "Main")
-
-    var loadedConfig = try await Task.detached(priority: .utility) {
+    let startupConfig = try await Task.detached(priority: .utility) {
       try Config.load()
     }.value
-    loadedConfig.api.token = try await APISecretStore.shared.resolveToken(
-      configurationCandidate: loadedConfig.api.token
+    let token = try await APISecretStore.resolveStartupToken(
+      resolve: { try await APISecretStore.shared.resolveToken(configurationCandidate: startupConfig.api.token) },
+      onWait: { error in
+        logWarning(error.localizedDescription, category: "Main")
+        statusBarManager?.showStartupStatus("Waiting for Keychain...")
+      }
     )
-    let configToSave = loadedConfig
-    try await Task.detached(priority: .utility) {
-      try configToSave.save()
-    }.value
+    try Task.checkCancellation()
+    statusBarManager?.showStartupStatus("Starting...")
+    var loadedConfig = startupConfig
+    loadedConfig.api.token = token
+    try await Task.detached(priority: .utility) { try loadedConfig.save() }.value
     Logger.shared.configure(with: loadedConfig.logging)
     config = loadedConfig
 

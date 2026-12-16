@@ -50,16 +50,22 @@ struct Config: Codable, Sendable {
   /// Loads configuration from disk, falling back to defaults if not found
   static func load(from path: String? = nil) throws -> Config {
     let configPath = path ?? defaultConfigPath()
-    try prepareWritableConfigDirectory(at: (configPath as NSString).deletingLastPathComponent)
+    if let config = try read(from: configPath) { return config }
+    let defaults = Config.default
+    try defaults.save(to: configPath)
+    return defaults
+  }
 
-    // If config doesn't exist, create it with defaults
-    if !FileManager.default.fileExists(atPath: configPath) {
-      let defaultConfig = Config.default
-      try defaultConfig.save(to: configPath)
-      return defaultConfig
-    }
+  static func saveForStartup(token: String, at path: String? = nil) throws -> Config {
+    var config = try read(from: path ?? defaultConfigPath()) ?? .default
+    config.api.token = token
+    try config.save(to: path)
+    return config
+  }
 
-    let data = try readBoundedConfigData(at: configPath)
+  private static func read(from configPath: String) throws -> Config? {
+    try prepareConfigDirectory(at: (configPath as NSString).deletingLastPathComponent, createIfMissing: false)
+    guard let data = try readBoundedConfigData(at: configPath) else { return nil }
     let decoder = JSONDecoder()
     let config: Config
     do {
@@ -81,7 +87,7 @@ struct Config: Codable, Sendable {
     let configPath = path ?? Config.defaultConfigPath()
 
     let directory = (configPath as NSString).deletingLastPathComponent
-    try Self.prepareWritableConfigDirectory(at: directory)
+    try Self.prepareConfigDirectory(at: directory, createIfMissing: true)
 
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -113,9 +119,10 @@ struct Config: Codable, Sendable {
     "\(NSHomeDirectory())/Library/Application Support/Jeballto/config.json"
   }
 
-  private static func readBoundedConfigData(at path: String) throws -> Data {
+  private static func readBoundedConfigData(at path: String) throws -> Data? {
     let descriptor = Darwin.open(path, O_RDONLY | O_NOFOLLOW)
     guard descriptor >= 0 else {
+      if errno == ENOENT { return nil }
       throw ConfigError.invalidFormat("Failed to open configuration at \(path): \(posixMessage())")
     }
     let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
@@ -145,7 +152,7 @@ struct Config: Codable, Sendable {
     }
   }
 
-  private static func prepareWritableConfigDirectory(at path: String) throws {
+  private static func prepareConfigDirectory(at path: String, createIfMissing: Bool) throws {
     var status = stat()
     let result = path.withCString { Darwin.lstat($0, &status) }
     if result == 0 {
@@ -157,6 +164,7 @@ struct Config: Codable, Sendable {
     guard errno == ENOENT else {
       throw ConfigError.invalidFormat("Failed to inspect configuration directory at \(path): \(posixMessage())")
     }
+    guard createIfMissing else { return }
     do {
       try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
     } catch {

@@ -1,9 +1,79 @@
 import Foundation
+import Security
 import Testing
 @testable import JeballtoAgent
 
 @Suite(.tags(.core))
 struct APISecretStoreTests {
+  @Test(arguments: [errSecInteractionNotAllowed, errSecNotAvailable])
+  @MainActor
+  func startupRetriesTemporaryErrors(status: OSStatus) async throws {
+    var attempts = 0
+    var waits = 0
+    var delays = 0
+    let token = try await APISecretStore.resolveStartupToken(
+      resolve: {
+        attempts += 1
+        if attempts < 3 { throw KeychainSecretStoreError(status) }
+        return "existing-token"
+      },
+      onWait: { _ in waits += 1 },
+      delay: { delays += 1 }
+    )
+    #expect(token == "existing-token")
+    #expect(attempts == 3)
+    #expect(waits == 1)
+    #expect(delays == 2)
+  }
+
+  @Test
+  @MainActor
+  func startupPropagatesPermanentKeychainErrors() async {
+    await #expect(throws: KeychainSecretStoreError.self) {
+      try await APISecretStore.resolveStartupToken(
+        resolve: { throw KeychainSecretStoreError.missingEntitlement },
+        onWait: { _ in Issue.record("Unexpected retry") },
+        delay: { Issue.record("Unexpected delay") }
+      )
+    }
+  }
+
+  @Test
+  @MainActor
+  func startupCancellationStopsRetry() async {
+    var attempts = 0
+    let task = Task {
+      try await APISecretStore.resolveStartupToken(
+        resolve: {
+          attempts += 1
+          throw KeychainSecretStoreError.interactionNotAllowed
+        },
+        onWait: { _ in },
+        delay: { withUnsafeCurrentTask { $0?.cancel() } }
+      )
+    }
+    await #expect(throws: CancellationError.self) { try await task.value }
+    #expect(attempts == 1)
+  }
+
+  @Test
+  func accessibilityUpgradePreservesSecretData() throws {
+    let secret = Data("stored-secret".utf8)
+    let item: [CFString: Any] = [
+      kSecValueData: secret,
+      kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+    ]
+    var upgraded = false
+    let result = try KeychainSecretStoreBackend
+      .readProtectedItem(item, accessibility: .afterFirstUnlockThisDeviceOnly) {
+        upgraded = true
+        #expect($0.count == 1)
+        #expect($0[kSecAttrAccessible] as? String == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
+      }
+    #expect(upgraded)
+    #expect(result == secret)
+  }
+
   @Test
   func configIgnoresTokenAndDoesNotWriteItBack() throws {
     let exposedToken = "legacy-secret-token-value-1234567890"
