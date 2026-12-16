@@ -262,22 +262,22 @@ Images pulled from an OCI registry are stored under `Application Support/Jeballt
 
 ### Persistent Format Versions
 
-The three persisted contracts are versioned independently:
+The persisted contracts have independent format versions.
 
 | Contract | Current version | Selector |
 |---|---:|---|
+| Agent configuration | v1 | Top-level `version` in `config.json` |
 | VM database | v2 | Top-level `version` in `vms.json` |
 | Local image index | v2 | Top-level `version` in `images.json` |
 | Jeballto VM Bundle Format | v1 | Required `formatVersion` in the OCI config blob and local image record |
 
-Readers require the current version and a complete current schema. Unsupported or incomplete data fails closed. A
-backup is accepted only when it passes the same version and schema validation as the primary file. These version
-numbers are independent of the Jeballto application version and of each other.
+Store readers require the current version and a complete current schema. A backup is accepted only when it passes
+the same version and schema validation as the primary file. The configuration reader also accepts compatible
+unversioned files. Each format version is independent of the Jeballto application version.
 
 The version is read before the payload is decoded, so a database or index written by an older or newer agent
-reports an explicit version mismatch rather than an incidental missing-field error. Pre-1.0 databases and indexes
-are not migrated: neither the incompatible file nor its `.bak` backup is rewritten, so the operator can inspect or
-archive them before removing them by hand.
+reports an explicit version mismatch. Startup checks the configured stores and their `.bak` files before recovery.
+It stops if it finds a version-1 store or cannot determine the version of an existing store file.
 
 ## State Ownership
 

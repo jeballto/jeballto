@@ -438,9 +438,9 @@ curl http://127.0.0.1:8011/v1/vms/$VM_ID/ssh -H "Authorization: Bearer $TOKEN"
 ```
 
 Default range: 2222-2223 (configurable in `networking.sshPortRangeStart/End`).
-`status: "ready"` confirms that the host TCP proxy is listening. It does not confirm that Remote Login is enabled or
-that the guest SSH daemon is accepting connections. The `SSH_READY` event reports a successful guest SSH banner
-probe.
+The API reports `127.0.0.1` from the agent's perspective. Remote clients connect to the agent's reachable address
+using the returned port. `status: "ready"` confirms that the host TCP proxy is listening. To confirm that the guest
+SSH daemon is accepting connections, wait for `SSH_READY` or probe the guest SSH banner through the proxy.
 
 ### Enable SSH Forwarding
 
@@ -448,7 +448,10 @@ probe.
 POST /v1/vms/{id}/ssh
 ```
 
-Allocates a host port and starts TCP proxy to guest port 22. Idempotent - returns existing forwarding if already active. VM must be `running`.
+Allocates a host port and starts a TCP proxy to guest port 22. Returns the existing forwarding if already active.
+The VM must be `running`. If the guest has no NAT address yet, the agent returns HTTP 409 with `SSH_ENABLE_FAILED`.
+Retry once the guest has finished booting. If the configured port range is exhausted, the same error code is
+returned with HTTP 503.
 
 ### Disable SSH Forwarding
 

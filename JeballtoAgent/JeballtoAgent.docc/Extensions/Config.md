@@ -2,25 +2,32 @@
 
 ## Overview
 
-`Config` holds the runtime configuration for the agent. It is loaded from
-`~/Library/Application Support/Jeballto/config.json` on startup. If the file does not exist, `load(from:)`
-creates it with defaults. The Bearer token is generated on first launch and stored in the macOS Keychain,
-not in this file. Successful OCI registry logins are stored in a separate Jeballto Keychain service. Release builds
-require the data protection Keychain and fail startup if signing does not provide
-the required application identifier and access group. Debug builds without such a group use the login Keychain.
-Any `api.token` value found in a config file is ignored. The signed app must preserve the `keychain-access-groups`
-entry declared in `JeballtoAgent.entitlements`; its provisioning profile must authorize the expanded application
-identifier group.
+`Config` holds the runtime configuration for the agent. At startup, ``loadForStartup(from:defaults:)`` reads
+`~/Library/Application Support/Jeballto/config.json` or uses defaults if the file is absent. It checks the
+configured VM database, image index, and their `.bak` files before the agent accesses the Keychain, saves the
+configuration, or runs store recovery. An unversioned config with `api.token` or `api.enableHTTPS`, or a database,
+index, or backup with `version: 1`, causes startup to stop and report the incompatible file.
+If a store file cannot be read or its version cannot be decoded, startup stops before recovery.
 
-The config file is written with 0o600 permissions (owner read/write only). In the data protection Keychain, the API
-token uses the `WhenUnlockedThisDeviceOnly` accessibility class. Registry credentials use
-`AfterFirstUnlockThisDeviceOnly` so headless image operations can continue after the user has unlocked the Mac once
-since boot.
+The agent saves config with a top-level integer `version` of `1` and permissions `0o600` (owner read/write only).
+The Bearer token is stored in the macOS Keychain. OCI registry credentials use a separate Jeballto Keychain service.
+Release builds require the data protection Keychain and a provisioning profile that authorizes the application
+identifier and the expanded `keychain-access-groups` entry in `JeballtoAgent.entitlements`. Debug builds without
+the required access group use the login Keychain.
+
+In the data protection Keychain, the API token and registry credentials use `AfterFirstUnlockThisDeviceOnly`.
+After a Mac reboot, those items become accessible at the first unlock and stay accessible when the screen locks
+again. The agent preserves an existing valid token when it updates the token’s accessibility.
+
+**Start at Login** registers Jeballto as a macOS login item. During startup, Jeballto waits for its API token
+before saving configuration and starting the REST API. If the Keychain reports temporary unavailability,
+the menu shows **Waiting for Keychain...** and the agent retries every five seconds. Once the token is
+available, the agent rereads the configuration before saving it. See <doc:OperatingTheAgent> for the login item setting.
 
 Changes made via `PATCH /v1/config` are saved to the active config path atomically using `Config.save(to:)`. Logging
 and image settings apply at runtime. Networking settings are accepted and persisted, then take effect after an agent
-restart. A patch must contain at least one effective writable field. Empty requests, empty sections, and requests
-containing only unknown or read-only fields are rejected.
+restart. A patch must include a supported field with a non-null value, or set `logging.timezone` or
+`images.defaultRegistry` to `null` to clear it.
 
 Configuration validation rejects overlapping SSH and VNC ranges and an API port inside either forwarding range.
 VM storage, image storage, the database, image index, and log directory must use absolute paths. Managed directories
@@ -37,6 +44,7 @@ transit.
 ### Loading and Saving
 
 - ``load(from:)``
+- ``loadForStartup(from:defaults:)``
 - ``save(to:)``
 - ``default``
 - ``defaultConfigPath()``

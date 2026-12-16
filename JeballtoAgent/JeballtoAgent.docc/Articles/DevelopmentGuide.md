@@ -151,6 +151,7 @@ illustrative full configuration. Optional fields whose value is `null` are norma
 
 ```json
 {
+  "version": 1,
   "api": {
     "port": 8011,
     "host": "0.0.0.0",
@@ -204,13 +205,14 @@ Persistence contracts have separate integer versions:
 
 | Contract | Current version | Version field | Compatibility rule |
 |---|---:|---|---|
+| Agent configuration | v1 | Top-level `version` in `config.json` | Accepts version 1 and compatible unversioned configuration |
 | VM database | v2 | Top-level `version` in `vms.json` | Requires version 2 and the complete v2 `VMDefinition` schema |
 | Local image index | v2 | Top-level `version` in `images.json` | Requires version 2, `formatVersion: 1`, explicit owned-bundle metadata, and a managed UUID bundle path |
 | Jeballto VM Bundle Format | v1 | `formatVersion` in the OCI config blob | Requires integer 1 before chunk layers are fetched or reconstructed |
 
-The three version numbers are independent from the application version and from each other. Readers fail closed on
-missing, malformed, incomplete, or unsupported data. `vms.json.bak` and `images.json.bak` are recovery copies, not
-older schemas: a backup is used only when it passes the same current-version validation as the primary file.
+Each format version is independent of the application version. Before recovery, startup checks the versions of the VM
+database, image index, and their backups. Recovery requires the backup to pass the same version and schema validation
+as the primary file.
 
 Additive optional fields that preserve a contract's semantics may remain in that version. Incompatible required
 fields, ownership rules, layer semantics, chunk encoding, or reconstruction behavior require a new integer version.

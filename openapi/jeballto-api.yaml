@@ -833,7 +833,7 @@ paths:
         configured SSH port range and creates a TCP proxy to the VM's SSH
         server (port 22). The VM must be running and have a detected NAT IP.
         Idempotent - if SSH is already enabled, returns the current connection info.
-        Remote Login must be enabled in the macOS guest.
+        For an SSH connection to succeed, Remote Login must be enabled in the macOS guest.
       operationId: enableSSH
       parameters:
         - $ref: '#/components/parameters/vmId'
@@ -3370,7 +3370,7 @@ components:
       properties:
         host:
           type: string
-          description: SSH host
+          description: Agent-side loopback address. Remote clients use the reachable address of the agent.
           example: "127.0.0.1"
         port:
           type: integer
@@ -3385,7 +3385,7 @@ components:
             - ready
             - unavailable
             - disabled
-          description: "Connection status: ready, unavailable, or disabled"
+          description: Forwarding status. Ready confirms that the host TCP proxy is listening.
           example: "ready"
 
     VNCInfoResponse:
