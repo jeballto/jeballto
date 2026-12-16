@@ -12,7 +12,9 @@ struct StartupDataCompatibilityTests {
     var cleanupRan = false
     let startup = Task {
       defer { startupFinished = true }
-      while !Task.isCancelled { await Task.yield() }
+      while !Task.isCancelled {
+        await Task.yield()
+      }
       await Task.yield()
     }
     let cleanup = JeballtoAgent.startShutdownCleanup(afterCancelling: startup) {
@@ -23,6 +25,7 @@ struct StartupDataCompatibilityTests {
     #expect(startup.isCancelled)
     #expect(cleanupRan)
   }
+
   @Test(arguments: [
     "config.json",
     "vms.json",

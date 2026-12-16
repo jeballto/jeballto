@@ -61,7 +61,10 @@ struct Config: Codable, Sendable {
   }
 
   /// Reads the startup configuration and checks the configured stores without creating or changing files.
-  static func loadForStartup(from path: String? = nil, defaults: @autoclosure () -> Config = .default) throws -> Config {
+  static func loadForStartup(
+    from path: String? = nil,
+    defaults: @autoclosure () -> Config = .default
+  ) throws -> Config {
     let config = try read(from: path ?? defaultConfigPath()) ?? defaults()
     try StartupDataCompatibility.checkStores(config.storage)
     return config
