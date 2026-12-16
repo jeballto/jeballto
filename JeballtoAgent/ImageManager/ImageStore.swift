@@ -123,7 +123,7 @@ actor ImageStore {
     let stagedPath: String
   }
 
-  private static let maximumIndexSize = 16 * 1024 * 1024
+  static let maximumIndexSize = 16 * 1024 * 1024
 
   private let storagePath: String
   private let indexPath: String
@@ -639,7 +639,7 @@ actor ImageStore {
   }
 
   private func boundedIndexData(at path: String) throws -> Data {
-    let descriptor = Darwin.open(path, O_RDONLY | O_NOFOLLOW)
+    let descriptor = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
     guard descriptor >= 0 else {
       throw ImageStoreError.invalidData("Failed to open image index at \(path): \(Self.posixMessage())")
     }

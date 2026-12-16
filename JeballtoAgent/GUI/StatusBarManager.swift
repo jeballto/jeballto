@@ -132,11 +132,14 @@ final class StatusBarManager: NSObject, NSMenuDelegate {
     startCountRefreshTimer()
   }
 
+  func showStartupStatus(_ status: String) {
+    statusMenuItem?.title = "Status: \(status)"
+  }
+
   // MARK: - NSMenuDelegate
 
   func menuNeedsUpdate(_ menu: NSMenu) {
     guard vmManager != nil else {
-      statusMenuItem?.title = "Status: Starting..."
       vmsMenuItem?.title = "VMs: -"
       uptimeMenuItem?.title = "Uptime: -"
       return

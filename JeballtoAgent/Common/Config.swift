@@ -7,12 +7,15 @@ enum ConfigError: Error, LocalizedError {
   case fileNotFound(String)
   case invalidFormat(String)
   case missingRequiredField(String)
+  case unsupportedVersion(path: String, found: Int, expected: Int)
 
   var errorDescription: String? {
     switch self {
     case .fileNotFound(let path): "Configuration file not found: \(path)"
     case .invalidFormat(let reason): "Invalid configuration format: \(reason)"
     case .missingRequiredField(let field): "Missing required configuration field: \(field)"
+    case .unsupportedVersion(let path, let found, let expected):
+      "Unsupported configuration version \(found) at \(path). Expected version \(expected)."
     }
   }
 }
@@ -20,6 +23,7 @@ enum ConfigError: Error, LocalizedError {
 /// Application configuration
 struct Config: Codable, Sendable {
   static let maximumConfigSize = 1_048_576
+  static let currentFileVersion = 1
 
   /// API server configuration
   var api: APIConfig
@@ -56,8 +60,18 @@ struct Config: Codable, Sendable {
     return defaults
   }
 
+  /// Reads the startup configuration and checks the configured stores without creating or changing files.
+  static func loadForStartup(
+    from path: String? = nil,
+    defaults: @autoclosure () -> Config = .default
+  ) throws -> Config {
+    let config = try read(from: path ?? defaultConfigPath()) ?? defaults()
+    try StartupDataCompatibility.checkStores(config.storage)
+    return config
+  }
+
   static func saveForStartup(token: String, at path: String? = nil) throws -> Config {
-    var config = try read(from: path ?? defaultConfigPath()) ?? .default
+    var config = try loadForStartup(from: path)
     config.api.token = token
     try config.save(to: path)
     return config
@@ -69,7 +83,16 @@ struct Config: Codable, Sendable {
     let decoder = JSONDecoder()
     let config: Config
     do {
+      let header = try decoder.decode(FileHeader.self, from: data)
+      if let version = header.version, version != currentFileVersion {
+        throw ConfigError.unsupportedVersion(path: configPath, found: version, expected: currentFileVersion)
+      }
+      if header.isBeta1 {
+        throw Beta1DataError(path: configPath)
+      }
       config = try decoder.decode(Config.self, from: data)
+    } catch let error as Beta1DataError {
+      throw error
     } catch let error as ConfigError {
       throw error
     } catch {
@@ -93,7 +116,7 @@ struct Config: Codable, Sendable {
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
     let data: Data
     do {
-      data = try encoder.encode(self)
+      data = try encoder.encode(VersionedFile(config: self))
     } catch {
       throw ConfigError.invalidFormat("Failed to encode configuration: \(error.localizedDescription)")
     }
@@ -120,7 +143,7 @@ struct Config: Codable, Sendable {
   }
 
   private static func readBoundedConfigData(at path: String) throws -> Data? {
-    let descriptor = Darwin.open(path, O_RDONLY | O_NOFOLLOW)
+    let descriptor = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
     guard descriptor >= 0 else {
       if errno == ENOENT { return nil }
       throw ConfigError.invalidFormat("Failed to open configuration at \(path): \(posixMessage())")
@@ -176,6 +199,40 @@ struct Config: Codable, Sendable {
           status.st_mode & S_IFMT == S_IFDIR else
     {
       throw ConfigError.invalidFormat("Created configuration path at \(path) is not a directory")
+    }
+  }
+
+  private enum FileKey: String, CodingKey {
+    case version
+    case api
+    case token
+    case enableHTTPS
+  }
+
+  private struct FileHeader: Decodable {
+    let version: Int?
+    let isBeta1: Bool
+
+    init(from decoder: Decoder) throws {
+      let root = try decoder.container(keyedBy: FileKey.self)
+      if root.contains(.version) {
+        version = try root.decode(Int.self, forKey: .version)
+        isBeta1 = false
+      } else {
+        version = nil
+        let api = try root.nestedContainer(keyedBy: FileKey.self, forKey: .api)
+        isBeta1 = api.contains(.token) || api.contains(.enableHTTPS)
+      }
+    }
+  }
+
+  private struct VersionedFile: Encodable {
+    let config: Config
+
+    func encode(to encoder: Encoder) throws {
+      var root = encoder.container(keyedBy: FileKey.self)
+      try root.encode(Config.currentFileVersion, forKey: .version)
+      try config.encode(to: encoder)
     }
   }
 
